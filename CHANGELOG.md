@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.17.4](https://github.com/KRoperUK/dimplex-controller-py/compare/v0.17.3...v0.17.4) (2026-11-29)
+
+
+### Bug Fixes
+
+* **ci:** commit the release re-lock through the API so it is signed ([#167](https://github.com/KRoperUK/dimplex-controller-py/issues/167)) ([c956cda](https://github.com/KRoperUK/dimplex-controller-py/commit/c956cdacb5c78a38fc90a5f03cff7d3139db6831))
+
 ## [0.17.3](https://github.com/KRoperUK/dimplex-controller-py/compare/v0.17.2...v0.17.3) (2026-11-15)
 
 
