@@ -15,8 +15,13 @@ name: re-lock release PR
 #   predate this job's push on the first run, and the in-job `uv lock --check`
 #   already verifies the fix before pushing. If this job fails, it fails
 #   visibly on the release PR instead of silently reddening `main` later.
-# - `concurrency` serialises against release-please's own force-pushes; a lost
-#   race fails this run and the next `synchronize` event retries.
+# - The commit goes through the GraphQL `createCommitOnBranch` API rather than
+#   `git push`: the branch ruleset requires verified signatures, an unsigned
+#   runner commit is refused with GH013, and that is how 0.17.3 (#166) shipped
+#   a stale lock to `main` anyway. API commits are signed by GitHub.
+# - `expectedHeadOid` makes a lost race with release-please's own force-push
+#   fail this run instead of committing onto a stale head; `concurrency` and the
+#   next `synchronize` event retry.
 
 on:
     pull_request:
@@ -41,13 +46,31 @@ jobs:
               uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
             - name: Re-lock the release PR when stale
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  BRANCH: ${{ github.head_ref }}
               run: |
                   uv lock --check 2>/dev/null && exit 0
                   uv lock
                   uv lock --check
                   git diff --quiet -- uv.lock && exit 0
-                  git config user.name "github-actions[bot]"
-                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                  git add uv.lock
-                  git commit -m "chore: re-lock uv.lock for the release"
-                  git push origin "HEAD:${{ github.head_ref }}"
+                  # --rawfile, not --arg: the encoded lock is larger than one argv string may be.
+                  base64 -w0 uv.lock > "$RUNNER_TEMP/uv.lock.b64"
+                  jq -n \
+                    --arg repo "$GITHUB_REPOSITORY" \
+                    --arg branch "$BRANCH" \
+                    --arg head "$(git rev-parse HEAD)" \
+                    --rawfile contents "$RUNNER_TEMP/uv.lock.b64" \
+                    '{
+                      query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+                      variables: { input: {
+                        branch: { repositoryNameWithOwner: $repo, branchName: $branch },
+                        expectedHeadOid: $head,
+                        message: { headline: "chore: re-lock uv.lock for the release" },
+                        fileChanges: { additions: [ { path: "uv.lock", contents: $contents } ] }
+                      } }
+                    }' > "$RUNNER_TEMP/relock.json"
+                  oid=$(gh api graphql --input "$RUNNER_TEMP/relock.json" --jq '.data.createCommitOnBranch.commit.oid')
+                  # An empty oid means nothing landed, and the release would ship a stale lock again.
+                  test -n "$oid"
+                  echo "Committed $oid"
